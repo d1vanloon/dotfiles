@@ -4,6 +4,7 @@ $powerShellRoot = Split-Path -Parent $PSScriptRoot
 $ohMyPoshThemePath = Join-Path $powerShellRoot 'theme.omp.json'
 
 oh-my-posh init pwsh --config "$ohMyPoshThemePath" | Invoke-Expression
+$defaultWindowTitle = $Host.UI.RawUI.WindowTitle
 
 function Set-PoshGitStatus {
     $global:GitStatus = Get-GitStatus
@@ -11,6 +12,9 @@ function Set-PoshGitStatus {
 
     if ($global:GitStatus -and $global:GitStatus.RepoName) {
         $Host.UI.RawUI.WindowTitle = $global:GitStatus.RepoName
+    }
+    else {
+        $Host.UI.RawUI.WindowTitle = $defaultWindowTitle
     }
 }
 
