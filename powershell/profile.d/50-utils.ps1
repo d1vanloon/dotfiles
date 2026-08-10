@@ -117,10 +117,11 @@ function Get-PublicIp {
 function Invoke-ClaudeCodeWithMantle {
     param
     (
-        [string] $Command
+        [Parameter(ValueFromRemainingArguments = $true)]
+        [string[]] $Command
     )
 
     Set-Item -Path "env:CLAUDE_CODE_USE_MANTLE" -Value "1"
     "Claude Code with Mantle enabled" | Write-Host
-    claude $Command
+    claude @Command
 }
