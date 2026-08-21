@@ -24,18 +24,37 @@ function GitCheckoutFuzzy {
     param (
         [Parameter(Position = 0)]
         [string]
-        $Query = ""
+        $Query = "",
+        [switch]
+        $Worktree
     )
 
-    & git switch @(git for-each-ref --format='%(refname:short)' refs/heads refs/remotes | ForEach-Object {
-            if ("$_".StartsWith('origin/')) {
-                return "$_".Substring(7)
-            }
-            return $_
-        } | Sort-Object -Unique | fzf --query="$Query" --preview="git log --ignore-missing --oneline -n 10 {1}")
+    $selectedBranch = git for-each-ref --format='%(refname:short)' refs/heads refs/remotes | ForEach-Object {
+        if ("$_".StartsWith('origin/')) {
+            return "$_".Substring(7)
+        }
+        return $_
+    } | Sort-Object -Unique | fzf --query="$Query" --preview="git log --ignore-missing --oneline -n 10 {1}"
+
+    if ([string]::IsNullOrWhiteSpace($selectedBranch)) {
+        return
+    }
+
+    $selectedBranch = $selectedBranch.Trim()
+
+    if ($Worktree) {
+        if (-not (Get-Command gwt -ErrorAction SilentlyContinue)) {
+            throw "Worktrunk (gwt) is not installed or not on PATH."
+        }
+
+        gwt switch $selectedBranch
+        return
+    }
+
+    & git switch $selectedBranch
 }
 
-function Get-JiraIssueTitle {
+function Get-JiraIssueDetails {
     param(
         [Parameter(Mandatory)]
         [string]$IssueKey
@@ -57,7 +76,7 @@ function Get-JiraIssueTitle {
         Accept        = "application/json"
     }
 
-    $uri = "${baseUrl}/rest/agile/1.0/issue/${IssueKey}?fields=summary"
+    $uri = "${baseUrl}/rest/agile/1.0/issue/${IssueKey}?fields=summary,issuetype"
 
     try {
         $response = Invoke-RestMethod -Method Get -Uri $uri -Headers $headers
@@ -66,23 +85,44 @@ function Get-JiraIssueTitle {
         throw "Failed to retrieve Jira issue $IssueKey. $_"
     }
 
-    $title = $response.fields.summary
-
-    if (-not $title) {
+    if (-not $response.fields.summary) {
         throw "Issue title not found for $IssueKey."
     }
 
-    return $title
+    return $response
+}
+
+function Get-JiraIssueTitle {
+    param(
+        [Parameter(Mandatory)]
+        [string]$IssueKey
+    )
+
+    $issue = Get-JiraIssueDetails -IssueKey $IssueKey
+    return $issue.fields.summary
 }
 
 function New-JiraBranch {
     param(
         [Parameter(Mandatory)]
         [string]$IssueKey,
-        [switch]$Feature
+        [switch]$Feature,
+        [switch]$Worktree
     )
 
-    $title = Get-JiraIssueTitle -IssueKey $IssueKey
+    $issue = Get-JiraIssueDetails -IssueKey $IssueKey
+    $title = $issue.fields.summary
+    $issueType = $issue.fields.issuetype.name
+
+    if ([string]::IsNullOrWhiteSpace($issueType)) {
+        throw "Issue type not found for $IssueKey."
+    }
+
+    # Story and Bug issues use feature branches. Task and Sub-task issues use regular branches.
+    $prefix = ""
+    if ($Feature -or $issueType -in @('Story', 'Bug')) {
+        $prefix = "feature/"
+    }
 
     # Normalize title for Git branch
     $normalizedTitle = $title.ToLower()
@@ -90,17 +130,24 @@ function New-JiraBranch {
     $normalizedTitle = $normalizedTitle -replace '\s+', '-'
     $normalizedTitle = $normalizedTitle.Trim('-')
 
-    $prefix = ""
-
-    if ($Feature) {
-        $prefix = "feature/"
-    }
-
     $branchName = "${prefix}${IssueKey}-${normalizedTitle}"
 
     Write-Host "Creating and checking out branch '$branchName'..."
 
-    git switch -c $branchName
+    if ($Worktree) {
+        if (-not (Get-Command gwt -ErrorAction SilentlyContinue)) {
+            throw "Worktrunk (gwt) is not installed or not on PATH."
+        }
+
+        $null = gwt switch --create $branchName
+    }
+    else {
+        git switch -c $branchName
+    }
+
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to create and check out branch '$branchName'."
+    }
 
     git push
 }
@@ -223,7 +270,7 @@ function New-DraftGitHubPullRequest {
 
     $prTitle = "${issueKey}: $title"
 
-    $reviewers = @("LanceBresslerPar", "francis-jacobs-partech", "vinay-panjabi", "johnTusken", "`"@copilot`"")
+    $reviewers = @("LanceBresslerPar", "francis-jacobs-partech", "vinay-panjabi", "johnTusken", "casey-mcfarlane", "`"@copilot`"")
     $reviewerArgs = $reviewers | ForEach-Object { "--reviewer", $_ }
 
     gh pr create --draft --title "$prTitle" --fill-verbose --base "$baseBranch" --head "$currentBranch" --assignee "@me" @reviewerArgs
