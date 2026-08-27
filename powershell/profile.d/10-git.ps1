@@ -139,7 +139,7 @@ function New-JiraBranch {
             throw "Worktrunk (gwt) is not installed or not on PATH."
         }
 
-        $null = gwt switch --create $branchName
+        $null = gwt switch --create $branchName --base=@
     }
     else {
         git switch -c $branchName
