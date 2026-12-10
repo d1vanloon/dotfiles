@@ -68,3 +68,5 @@
 [safe]
 	directory = %(prefix)///scarif/appdata/caddy
 	directory = *
+[credential "https://origin.cursor.com"]
+	provider = generic
